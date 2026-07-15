@@ -1,0 +1,34 @@
+# Dependencies and local tooling
+node_modules/
+.vscode/
+.idea/
+.DS_Store
+
+# Runtime data and secrets
+*.log
+*.local
+*.local.*
+.env
+.env.*
+!.env.example
+cache/
+caches/
+tmp/
+temp/
+
+# Personal screenshots, QR codes, and debug exports
+screenshots/
+debug/
+exports/
+*.png
+*.jpg
+*.jpeg
+*.heic
+*.webp
+*.gif
+*.scripting
+
+# Build and test output
+coverage/
+dist/
+*.tsbuildinfo
