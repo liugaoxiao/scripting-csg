@@ -35,6 +35,8 @@ test("does not log request payloads or personal account values", () => {
   assert.ok(!widgetEntry.includes("paymentNumber: settings.paymentNumber"), "Widget logs the payment number")
   assert.ok(!widgetEntry.includes("selectedAccount: settings.selectedAccount?.accountNumber"), "Widget logs the selected account")
   assert.ok(!widgetEntry.includes("customerNumber: settings.customerNumber"), "Widget logs the customer number")
+  assert.ok(!http.includes('json?.message ?? ""'), "raw API error details are logged")
+  assert.ok(http.includes("safeAPIErrorMessage"), "API errors are not converted to a privacy-safe message")
 })
 
 test("fresh Widget preview does not fabricate a personal data snapshot", () => {

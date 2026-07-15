@@ -17,6 +17,16 @@ import type { CSGAccount, LadderInfo, MonthDayRecord, StoredSettings, WidgetData
 import { requestJSON } from "../api/http"
 import { getCustomerNumber } from "../api/auth"
 import { probeOfficialBillList, selectOfficialBillAmounts } from "./billing"
+import {
+  evaluateCachePolicy,
+  extractChargeTotal,
+  extractLadderInfo,
+  extractMonthTotalKwh,
+  extractSurplusValues,
+  extractYesterdayKwh,
+  pickLatestDayRecord,
+  shouldFetchBillData,
+} from "./data_normalizer"
 
 const FAST_API_TIMEOUT_MS = 8000
 const SLOW_API_TIMEOUT_MS = 8000
@@ -120,6 +130,8 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
     console.log("[CSG] fetchWidgetData:returnCached", cacheDecision.reason)
     return cached
   }
+  const fetchBills = shouldFetchBillData(cached, now, account.accountNumber)
+  console.log("[CSG] fetchWidgetData:billFetchAllowed", fetchBills)
 
   const [surplusResult, monthUsageResult, yesterdayResult, monthChargeData, previousMonthChargeData] = await Promise.all([
     settleRequest("queryUserAccountNumberSurplus", withTimeout(requestJSON<any[]>("charge/queryUserAccountNumberSurplus", {
@@ -148,7 +160,7 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
       customerNumber,
       timeout: FAST_API_TIMEOUT_MS / 1000,
     }), FAST_API_TIMEOUT_MS, "queryDayElectricByMPointYesterday")),
-    withTimeout(
+    fetchBills ? withTimeout(
       requestJSON<any>("charge/queryDayElectricChargeByMPoint", {
         [JSON_KEY_AREA_CODE]: account.areaCode,
         [JSON_KEY_ELE_CUST_ID]: account.eleCustomerId,
@@ -164,8 +176,8 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
     ).catch((error) => {
       console.log("[CSG] fetchWidgetData:monthChargeData:failed", String((error as Error)?.message ?? error))
       return null
-    }),
-    withTimeout(
+    }) : Promise.resolve(null),
+    fetchBills ? withTimeout(
       requestJSON<any>("charge/queryDayElectricChargeByMPoint", {
         [JSON_KEY_AREA_CODE]: account.areaCode,
         [JSON_KEY_ELE_CUST_ID]: account.eleCustomerId,
@@ -181,7 +193,7 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
     ).catch((error) => {
       console.log("[CSG] fetchWidgetData:previousMonthCharge:failed", String((error as Error)?.message ?? error))
       return null
-    }),
+    }) : Promise.resolve(null),
   ])
   const surplusList = surplusResult.ok ? surplusResult.data : null
   const monthUsageData = monthUsageResult.ok ? monthUsageResult.data : null
@@ -193,10 +205,10 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
   console.log("[CSG] fetchWidgetData:monthChargeLoaded", monthChargeData != null)
   console.log("[CSG] fetchWidgetData:previousMonthChargeLoaded", previousMonthChargeData != null)
 
-  const primaryMonthTotalCharge = toNumber(monthChargeData?.totalElectricity)
-  const primaryPreviousMonthCharge = toNumber(previousMonthChargeData?.totalElectricity)
+  const primaryMonthTotalCharge = extractChargeTotal(monthChargeData)
+  const primaryPreviousMonthCharge = extractChargeTotal(previousMonthChargeData)
   let officialBillAmounts: Partial<Record<string, number>> = {}
-  if (primaryMonthTotalCharge == null || primaryPreviousMonthCharge == null) {
+  if (fetchBills && (primaryMonthTotalCharge == null || primaryPreviousMonthCharge == null)) {
     const officialBillData = await probeOfficialBillList(requestJSON, {
       account,
       authToken,
@@ -206,7 +218,8 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
     officialBillAmounts = selectOfficialBillAmounts(officialBillData, [yearMonth, previousYearMonth])
   }
 
-  if (!surplusList && !monthUsageData && !yesterday && !monthChargeData && !previousMonthChargeData) {
+  if (!surplusList && !monthUsageData && !yesterday && !monthChargeData && !previousMonthChargeData
+    && Object.keys(officialBillAmounts).length === 0) {
     if (cached && cached.account.accountNumber === account.accountNumber) {
       console.log("[CSG] fetchWidgetData:fallbackAllCached")
       return {
@@ -217,24 +230,26 @@ export async function fetchWidgetData(settings: StoredSettings): Promise<WidgetD
     throw new Error("所有数据请求都失败，且没有可用缓存。")
   }
 
-  const surplus = surplusList?.[0] ?? {}
-  const latestDay = pickLatestDayRecord(monthChargeData?.result ?? monthUsageData?.result) ?? cached?.latestDay ?? null
-  const ladder = hasLadderData(monthChargeData) ? mapLadder(monthChargeData) : (cached?.ladder ?? emptyLadder())
+  const surplus = extractSurplusValues(surplusList)
+  const latestDay = pickLatestDayRecord(monthChargeData ?? monthUsageData) ?? cached?.latestDay ?? null
+  const normalizedLadder = extractLadderInfo(monthChargeData)
+  const ladder = hasLadderValues(normalizedLadder) ? normalizedLadder : (cached?.ladder ?? emptyLadder())
   const monthTotalCharge = primaryMonthTotalCharge ?? officialBillAmounts[yearMonth] ?? cached?.monthTotalCharge ?? null
   const previousMonthCharge = primaryPreviousMonthCharge ?? officialBillAmounts[previousYearMonth] ?? cached?.previousMonthCharge ?? null
-  const monthTotalKwh = toNumber(monthChargeData?.totalPower) ?? toNumber(monthUsageData?.totalPower) ?? cached?.monthTotalKwh ?? null
+  const monthTotalKwh = extractMonthTotalKwh(monthChargeData) ?? extractMonthTotalKwh(monthUsageData) ?? cached?.monthTotalKwh ?? null
 
   const result: WidgetData = {
     account,
-    balance: toNumber(surplus.balance) ?? cached?.balance ?? 0,
-    arrears: toNumber(surplus.arrears) ?? cached?.arrears ?? 0,
+    balance: surplus.balance ?? cached?.balance ?? 0,
+    arrears: surplus.arrears ?? cached?.arrears ?? 0,
     monthTotalCharge,
     previousMonthCharge,
     monthTotalKwh,
     ladder,
     latestDay,
-    yesterdayKwh: toNumber(yesterday?.power) ?? cached?.yesterdayKwh ?? null,
+    yesterdayKwh: extractYesterdayKwh(yesterday) ?? cached?.yesterdayKwh ?? null,
     refreshedAt: new Date().toISOString(),
+    lastBillAttemptAt: fetchBills ? now.toISOString() : cached?.lastBillAttemptAt ?? null,
   }
 
   patchSettings({
@@ -284,89 +299,12 @@ function resolveSelectedAccount(settings: StoredSettings) {
   return settings.selectedAccount
 }
 
-function mapLadder(raw: any): LadderInfo {
-  return {
-    ladder: toNumber(raw?.ladderEle),
-    remainingKwh: toNumber(raw?.ladderEleSurplus),
-    tariff: toNumber(raw?.ladderEleTariff),
-  }
-}
-
 function emptyLadder(): LadderInfo {
   return {
     ladder: null,
     remainingKwh: null,
     tariff: null,
   }
-}
-
-function pickLatestDayRecord(records: any[] | undefined): MonthDayRecord | null {
-  if (!Array.isArray(records) || records.length === 0) {
-    return null
-  }
-
-  for (let i = records.length - 1; i >= 0; i -= 1) {
-    const item = records[i]
-    const charge = toNumber(item?.charge)
-    const kwh = toNumber(item?.power)
-    if (charge != null || kwh != null) {
-      return {
-        date: String(item?.date ?? ""),
-        charge: charge ?? 0,
-        kwh: kwh ?? 0,
-      }
-    }
-  }
-
-  return null
-}
-
-function toNumber(value: unknown) {
-  if (value == null || value === "") {
-    return null
-  }
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-function evaluateCachePolicy(cached: WidgetData | null, now: Date, accountNumber: string) {
-  if (!cached || cached.account.accountNumber !== accountNumber) {
-    return {
-      useCache: false,
-      reason: "no-matching-cache",
-    }
-  }
-
-  const hour = now.getHours()
-  if (hour < 16) {
-    return {
-      useCache: true,
-      reason: "before-refresh-window",
-    }
-  }
-
-  const latestDayIsToday = isSameDayRecord(cached.latestDay?.date ?? null, now)
-  if (latestDayIsToday) {
-    return {
-      useCache: true,
-      reason: "already-has-today-data",
-    }
-  }
-
-  return {
-    useCache: false,
-    reason: "need-refresh-after-16",
-  }
-}
-
-function isSameDayRecord(dateText: string | null, now: Date) {
-  if (!dateText) {
-    return false
-  }
-
-  const normalized = dateText.slice(0, 10)
-  const today = `${now.getFullYear()}-${`${now.getMonth() + 1}`.padStart(2, "0")}-${`${now.getDate()}`.padStart(2, "0")}`
-  return normalized === today
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -405,9 +343,6 @@ async function settleRequest<T>(label: string, promise: Promise<T>) {
   }
 }
 
-function hasLadderData(raw: any) {
-  if (!raw) {
-    return false
-  }
-  return raw.ladderEle != null || raw.ladderEleSurplus != null || raw.ladderEleTariff != null
+function hasLadderValues(ladder: LadderInfo) {
+  return ladder.ladder != null || ladder.remainingKwh != null || ladder.tariff != null
 }

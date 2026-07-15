@@ -53,4 +53,5 @@ export type WidgetData = {
   latestDay: MonthDayRecord | null
   yesterdayKwh: number | null
   refreshedAt: string
+  lastBillAttemptAt?: string | null
 }

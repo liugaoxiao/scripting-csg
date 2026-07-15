@@ -21,7 +21,7 @@ export class CSGAPIError extends Error {
   readonly code: string
 
   constructor(code: string, message?: string) {
-    super(message || code)
+    super(safeAPIErrorMessage(code, message))
     this.name = "CSGAPIError"
     this.code = code
   }
@@ -85,7 +85,7 @@ export async function requestJSON<T>(
   const rawText = await response.text()
   const json = parseLooseJSON(rawText)
   if (json?.[JSON_KEY_STA] !== RESP_STA_SUCCESS) {
-    console.log("[CSG] request:apiError", path, json?.[JSON_KEY_STA], json?.message ?? "")
+    console.log("[CSG] request:apiError", path, json?.[JSON_KEY_STA], "messagePresent", Boolean(json?.message))
     throw new CSGAPIError(String(json?.[JSON_KEY_STA] ?? "UNKNOWN"), json?.message)
   }
 
@@ -108,4 +108,10 @@ function parseLooseJSON(text: string) {
     throw new Error("接口返回了无法解析的内容。")
   }
   return JSON.parse(text.slice(start, end + 1))
+}
+
+function safeAPIErrorMessage(code: string, message?: string) {
+  if (code === "04") return "登录状态已失效，请重新扫码登录。"
+  if (code === "09") return "授权尚未完成，请扫码后再检查。"
+  return message ? `南网数据服务暂时不可用（${code}）` : `南网接口返回错误（${code}）`
 }
