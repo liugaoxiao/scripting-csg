@@ -20,12 +20,10 @@
 
   ],
   "author" : {
-    "homepage" : "https:\/\/x.com\/thomfang",
-    "name" : "thomfang",
-    "email" : "tilfon@live.com"
+    "name" : "小六"
   },
   "icon" : "bolt.house.fill",
-  "version" : "1.2.0",
+  "version" : "1.2.1",
   "remoteResource" : {
     "autoUpdateInterval" : null,
     "url" : "https:\/\/github.com\/ScriptingApp\/Community-Scripts\/raw\/refs\/heads\/main\/南方电网.scripting",

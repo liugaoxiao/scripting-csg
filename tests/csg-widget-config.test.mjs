@@ -131,5 +131,6 @@ test("wires the approved Widget configuration flow into production Scripting", (
     assert.ok(widgetView.includes(marker), `missing production Widget marker: ${marker}`)
   }
   assert.ok(power.includes("previousMonthCharge"), "previous-month bill data is not fetched")
-  assert.equal(metadata.version, "1.2.0")
+  assert.equal(metadata.version, "1.2.1")
+  assert.deepEqual(metadata.author, { name: "小六" })
 })
